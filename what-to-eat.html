@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="今天吃什么">
+<meta name="theme-color" content="#ff6b35">
+<title>今天吃什么</title>
+<style>
+:root{
+  --bg1:#fff7ed;--bg2:#ffe4d3;
+  --primary:#ff6b35;--primary-dark:#e8541f;
+  --card:#ffffff;--text:#2b2724;--muted:#7a7069;
+  --border:#f0e6de;--shadow:0 12px 32px rgba(214,122,68,.14);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  min-height:100vh;
+  background:linear-gradient(160deg,var(--bg1),var(--bg2));
+  color:var(--text);
+  padding:max(20px,env(safe-area-inset-top)) 18px 40px;
+  display:flex;justify-content:center;
+}
+.app{width:100%;max-width:480px}
+header{text-align:center;padding:18px 0 22px}
+header h1{font-size:22px;font-weight:700;letter-spacing:1px}
+header p{font-size:13px;color:var(--muted);margin-top:6px}
+.result-card{
+  background:var(--card);border-radius:28px;padding:40px 20px 34px;
+  text-align:center;box-shadow:var(--shadow);position:relative;overflow:hidden;
+}
+.result-card::before{
+  content:"";position:absolute;top:-60px;right:-40px;width:160px;height:160px;
+  border-radius:50%;background:radial-gradient(circle,#ffe8d6,transparent 70%);pointer-events:none;
+}
+#result{font-size:32px;font-weight:800;line-height:1.35;min-height:88px;display:flex;align-items:center;justify-content:center;word-break:break-all}
+#result.rolling{color:var(--primary);animation:shake .12s infinite}
+#result.pop{animation:pop .4s ease}
+@keyframes shake{0%{transform:scale(1) rotate(-1deg)}50%{transform:scale(1.04) rotate(1deg)}100%{transform:scale(1) rotate(-1deg)}}
+@keyframes pop{0%{transform:scale(.7);opacity:.3}60%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
+.result-sub{font-size:12px;color:var(--muted);margin-top:8px}
+.draw-btn{
+  width:100%;margin-top:18px;padding:17px;border:none;border-radius:18px;
+  background:linear-gradient(135deg,var(--primary),var(--primary-dark));
+  color:#fff;font-size:18px;font-weight:700;letter-spacing:2px;
+  box-shadow:0 8px 20px rgba(255,107,53,.35);cursor:pointer;transition:transform .15s,box-shadow .15s;
+}
+.draw-btn:active{transform:scale(.97);box-shadow:0 4px 12px rgba(255,107,53,.3)}
+.draw-btn:disabled{opacity:.6}
+
+.avoid-row{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;font-size:12px;color:var(--muted)}
+.seg{display:inline-flex;background:#fffaf6;border:1px solid var(--border);border-radius:10px;padding:2px}
+.seg button{border:none;background:transparent;padding:5px 12px;border-radius:8px;font-size:12px;color:var(--muted);cursor:pointer;font-family:inherit}
+.seg button.active{background:var(--primary);color:#fff;font-weight:600}
+
+.history{margin-top:14px;font-size:12px;color:var(--muted);text-align:center;min-height:18px}
+.panel{background:var(--card);border-radius:24px;padding:20px;margin-top:18px;box-shadow:var(--shadow)}
+.panel h2{font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:space-between}
+.panel h2 .count{font-size:12px;color:var(--muted);font-weight:400}
+.add-row{display:flex;gap:8px;margin-top:14px}
+.add-row input{flex:1;min-width:0;padding:12px 14px;border:1.5px solid var(--border);border-radius:12px;font-size:15px;outline:none;background:#fffaf6;font-family:inherit}
+.add-row input:focus{border-color:var(--primary)}
+.add-row button{padding:0 18px;border:none;border-radius:12px;background:var(--primary);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.list{margin-top:14px;display:flex;flex-direction:column;gap:8px}
+.item{display:flex;align-items:center;gap:10px;padding:11px 12px;background:#fffaf6;border:1px solid var(--border);border-radius:12px}
+.item .dot{width:8px;height:8px;border-radius:50%;background:var(--primary);flex:none}
+.item .name{flex:1;font-size:15px;word-break:break-all}
+.item button{border:none;background:transparent;color:var(--muted);font-size:13px;padding:6px 8px;cursor:pointer;border-radius:8px}
+.item button:active{background:#f0e6de}
+.item .del{color:#e54d42}
+.item.editing{background:#fff;border-color:var(--primary)}
+.item.editing input{flex:1;min-width:0;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:15px;outline:none;background:#fffaf6;font-family:inherit}
+.item.editing input:focus{border-color:var(--primary)}
+.item .save{color:var(--primary);font-weight:600}
+.empty{text-align:center;color:var(--muted);font-size:13px;padding:22px 0}
+.clear-btn{margin-top:16px;width:100%;padding:11px;border:1.5px solid var(--border);border-radius:12px;background:transparent;color:var(--muted);font-size:13px;cursor:pointer}
+.stat-row{margin-top:14px}
+.stat-info{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;margin-bottom:6px;gap:10px}
+.stat-name{font-weight:600;word-break:break-all}
+.stat-name .removed{color:var(--muted);font-size:11px;font-weight:400}
+.stat-pct{color:var(--muted);flex:none;font-size:12px}
+.stat-track{height:8px;background:#f0e6de;border-radius:4px;overflow:hidden}
+.stat-fill{height:100%;background:linear-gradient(90deg,var(--primary),#ff9a5b);border-radius:4px;transition:width .4s ease}
+.toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%) translateY(20px);background:rgba(43,39,36,.92);color:#fff;padding:11px 20px;border-radius:24px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:99;white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* 抽选动画期间禁用交互 */
+body.busy .item button,
+body.busy .item input,
+body.busy .clear-btn,
+body.busy .add-row button,
+body.busy .add-row input,
+body.busy .seg button{pointer-events:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>今天吃什么</h1>
+    <p>选择困难症救星 · 点一下交给命运</p>
+  </header>
+
+  <div class="result-card">
+    <div id="result">准备就绪</div>
+    <div class="result-sub" id="resultSub">自动避开最近 3 次抽到的菜</div>
+  </div>
+  <button class="draw-btn" id="drawBtn">🎲 抽一下</button>
+
+  <div class="avoid-row">
+    <span>避开最近</span>
+    <div class="seg" id="avoidSeg">
+      <button type="button" data-n="2">2 次</button>
+      <button type="button" data-n="3">3 次</button>
+    </div>
+    <span>抽到的菜</span>
+  </div>
+
+  <div class="history" id="history"></div>
+
+  <div class="panel">
+    <h2>我的菜品 <span class="count" id="count"></span></h2>
+    <div class="add-row">
+      <input id="input" type="text" placeholder="输入菜品名称，如：螺蛳粉" maxlength="30">
+      <button id="addBtn">添加</button>
+    </div>
+    <div class="list" id="list"></div>
+    <button class="clear-btn" id="clearBtn">清空全部菜品</button>
+  </div>
+
+  <div class="panel">
+    <h2>📊 抽选统计 <span class="count" id="statTotal"></span></h2>
+    <div id="statList"></div>
+    <button class="clear-btn" id="resetStatBtn">重置统计</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  'use strict';
+  var KEY='whatToEat.menu.v1', HIST='whatToEat.history.v1',
+      STATS='whatToEat.stats.v1', RECENT='whatToEat.recent.v1',
+      AVOIDKEY='whatToEat.avoid.v1';
+  var defaults=['黄焖鸡米饭','麻辣烫','螺蛳粉','猪脚饭','兰州拉面','汉堡','火锅','饺子','烧烤','炸鸡'];
+
+  var list = load(KEY, defaults.slice());
+  var history = load(HIST, []);
+  var stats = load(STATS, {});
+  var recent = load(RECENT, []);
+  var avoidCount = load(AVOIDKEY, 3);
+  if(avoidCount !== 2 && avoidCount !== 3) avoidCount = 3;
+
+  var spinning = false;
+  var editingIndex = -1;
+  var editingDone = false;
+
+  function load(k, def){
+    try{ var v = localStorage.getItem(k); return v ? JSON.parse(v) : def; }
+    catch(e){ return def; }
+  }
+  function save(k, v){
+    try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){}
+  }
+  function $(id){ return document.getElementById(id); }
+  function toast(msg){
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._t);
+    t._t = setTimeout(function(){ t.classList.remove('show'); }, 1800);
+  }
+
+  /* ---------- 渲染菜品列表 ---------- */
+  function render(){
+    var l = $('list');
+    l.innerHTML = '';
+    $('count').textContent = '共 ' + list.length + ' 道';
+
+    if(!list.length){
+      var e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = '还没有菜品，先添加几道吧';
+      l.appendChild(e);
+      return;
+    }
+
+    list.forEach(function(name, i){
+      if(i === editingIndex){
+        /* 编辑行：输入框 + 保存 + 取消 */
+        var row = document.createElement('div');
+        row.className = 'item editing';
+
+        var inp = document.createElement('input');
+        inp.type = 'text';
+        inp.value = name;
+        inp.maxLength = 30;
+        inp.addEventListener('keydown', function(e){
+          if(e.key === 'Enter'){ e.preventDefault(); commitEdit(i, inp.value); }
+          else if(e.key === 'Escape'){ cancelEdit(); }
+        });
+        /* 失焦延时提交：给按钮的 click 一个先执行的机会，避免触屏上失焦与点击打架 */
+        inp.addEventListener('blur', function(){
+          var val = inp.value;
+          setTimeout(function(){ if(!editingDone) commitEdit(i, val); }, 120);
+        });
+
+        var saveBtn = document.createElement('button');
+        saveBtn.textContent = '保存';
+        saveBtn.className = 'save';
+        saveBtn.addEventListener('click', function(){ commitEdit(i, inp.value); });
+
+        var cancelBtn = document.createElement('button');
+        cancelBtn.textContent = '取消';
+        /* 不阻止 touchstart 的默认行为，否则会连带吞掉 click（手机上取消按钮失效） */
+        cancelBtn.addEventListener('click', function(e){ e.preventDefault(); cancelEdit(); });
+
+        row.appendChild(inp);
+        row.appendChild(saveBtn);
+        row.appendChild(cancelBtn);
+        l.appendChild(row);
+      } else {
+        var row = document.createElement('div');
+        row.className = 'item';
+        var dot = document.createElement('span');
+        dot.className = 'dot';
+        var nm = document.createElement('span');
+        nm.className = 'name';
+        nm.textContent = name;
+        var ed = document.createElement('button');
+        ed.textContent = '编辑';
+        ed.addEventListener('click', function(){ startEdit(i); });
+        var dl = document.createElement('button');
+        dl.className = 'del';
+        dl.textContent = '删除';
+        dl.addEventListener('click', function(){ remove(i); });
+        row.appendChild(dot);
+        row.appendChild(nm);
+        row.appendChild(ed);
+        row.appendChild(dl);
+        l.appendChild(row);
+      }
+    });
+
+    /* 编辑行自动聚焦 */
+    if(editingIndex >= 0){
+      var inpEl = l.querySelector('.item.editing input');
+      if(inpEl){
+        setTimeout(function(){
+          inpEl.focus();
+          if(inpEl.select) inpEl.select();
+        }, 30);
+      }
+    }
+  }
+
+  function renderHistory(){
+    $('history').textContent = history.length
+      ? ('最近抽到：' + history.join(' · '))
+      : '';
+  }
+
+  function renderStats(){
+    var total = 0, max = 0;
+    for(var k in stats){
+      if(stats.hasOwnProperty(k)){
+        total += stats[k];
+        if(stats[k] > max) max = stats[k];
+      }
+    }
+    $('statTotal').textContent = '共 ' + total + ' 次';
+    var box = $('statList');
+    box.innerHTML = '';
+    if(!total){
+      var e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = '还没有抽选记录，去抽一次吧';
+      box.appendChild(e);
+      return;
+    }
+    var keys = Object.keys(stats).sort(function(a,b){ return stats[b] - stats[a]; });
+    keys.forEach(function(name){
+      var pct = Math.round(stats[name] / total * 100);
+      var w = Math.round(stats[name] / max * 100);
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      var info = document.createElement('div');
+      info.className = 'stat-info';
+      var nm = document.createElement('span');
+      nm.className = 'stat-name';
+      nm.textContent = name;
+      if(list.indexOf(name) === -1){
+        var tag = document.createElement('span');
+        tag.className = 'removed';
+        tag.textContent = ' ·已移除';
+        nm.appendChild(tag);
+      }
+      var p = document.createElement('span');
+      p.className = 'stat-pct';
+      p.textContent = stats[name] + ' 次 · ' + pct + '%';
+      info.appendChild(nm);
+      info.appendChild(p);
+      var track = document.createElement('div');
+      track.className = 'stat-track';
+      var fill = document.createElement('div');
+      fill.className = 'stat-fill';
+      fill.style.width = w + '%';
+      track.appendChild(fill);
+      row.appendChild(info);
+      row.appendChild(track);
+      box.appendChild(row);
+    });
+  }
+
+  function renderAvoid(){
+    var seg = $('avoidSeg');
+    Array.prototype.forEach.call(seg.children, function(b){
+      b.classList.toggle('active', parseInt(b.dataset.n, 10) === avoidCount);
+    });
+    $('resultSub').textContent = '自动避开最近 ' + avoidCount + ' 次抽到的菜';
+  }
+
+  /* ---------- 增删改 ---------- */
+  function add(){
+    if(spinning) return;
+    var inp = $('input');
+    var v = inp.value.trim();
+    if(!v){ toast('请输入菜品名称'); return; }
+    if(list.indexOf(v) > -1){ toast('这道菜已经在列表里了'); return; }
+    list.push(v);
+    save(KEY, list);
+    inp.value = '';
+    render();
+    toast('已添加：' + v);
+  }
+
+  function startEdit(i){
+    if(spinning) return;
+    editingIndex = i;
+    editingDone = false;
+    render();
+  }
+
+  function cancelEdit(){
+    editingDone = true;
+    editingIndex = -1;
+    render();
+  }
+
+  function commitEdit(i, val){
+    if(editingDone) return;
+    editingDone = true;
+
+    var v = (val || '').trim();
+    var old = list[i];
+
+    if(!v){
+      editingIndex = -1;
+      render();
+      toast('名称不能为空');
+      return;
+    }
+    if(v === old){
+      editingIndex = -1;
+      render();
+      return;
+    }
+    if(list.indexOf(v) > -1 && list.indexOf(v) !== i){
+      editingIndex = -1;
+      render();
+      toast('这道菜已经在列表里了');
+      return;
+    }
+
+    list[i] = v;
+
+    if(stats[old] !== undefined){
+      stats[v] = (stats[v] || 0) + stats[old];
+      delete stats[old];
+      save(STATS, stats);
+    }
+    recent = recent.map(function(x){ return x === old ? v : x; });
+    save(RECENT, recent);
+    history = history.map(function(x){ return x === old ? v : x; });
+    save(HIST, history);
+
+    editingIndex = -1;
+    save(KEY, list);
+    render();
+    renderStats();
+    renderHistory();
+    toast('已修改');
+  }
+
+  function remove(i){
+    if(spinning) return;
+    var name = list[i];
+    list.splice(i, 1);
+    if(editingIndex === i) editingIndex = -1;
+    else if(editingIndex > i) editingIndex--;
+    save(KEY, list);
+    render();
+    renderStats();
+    toast('已删除：' + name + '（统计记录保留）');
+  }
+
+  /* ---------- 抽取 ---------- */
+  function pick(){
+    if(spinning) return;
+    if(!list.length){ toast('先添加几道菜品吧'); return; }
+
+    spinning = true;
+    document.body.classList.add('busy');
+    var btn = $('drawBtn');
+    btn.disabled = true;
+
+    var res = $('result');
+    res.classList.remove('pop');
+    res.classList.add('rolling');
+
+    /* 先算出最终结果，滚动只是表演 */
+    var avoidN = Math.min(avoidCount, Math.max(0, list.length - 1));
+    var avoid = recent.slice(0, avoidN);
+    var pool = list.filter(function(x){ return avoid.indexOf(x) === -1; });
+    if(!pool.length) pool = list.slice();
+    var final = pool[Math.floor(Math.random() * pool.length)];
+
+    var duration = 1100 + Math.floor(Math.random() * 200);
+    var start = performance.now();
+    var lastShown = '';
+
+    function step(){
+      var t = Math.min((performance.now() - start) / duration, 1);
+
+      if(t >= 1){
+        res.textContent = final;
+        res.classList.remove('rolling');
+        res.classList.add('pop');
+
+        recent.unshift(final);
+        recent = recent.slice(0, 3);
+        save(RECENT, recent);
+
+        history.unshift(final);
+        history = history.slice(0, 5);
+        save(HIST, history);
+
+        stats[final] = (stats[final] || 0) + 1;
+        save(STATS, stats);
+
+        renderHistory();
+        renderStats();
+
+        spinning = false;
+        btn.disabled = false;
+        document.body.classList.remove('busy');
+
+        if(navigator.vibrate){
+          try{ navigator.vibrate([12, 40, 12]); }catch(e){}
+        }
+        return;
+      }
+
+      var p = list[Math.floor(Math.random() * list.length)];
+      if(list.length > 1){
+        var guard = 0;
+        while(p === lastShown && guard++ < 8){
+          p = list[Math.floor(Math.random() * list.length)];
+        }
+      }
+      lastShown = p;
+      res.textContent = p;
+
+      /* 间隔逐渐拉长：约 50ms → 270ms，形成减速收尾 */
+      var interval = 50 + 220 * Math.pow(t, 2.8);
+      setTimeout(step, interval);
+    }
+
+    step();
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  $('addBtn').onclick = add;
+  $('input').addEventListener('keydown', function(e){
+    if(e.key === 'Enter') add();
+  });
+  $('drawBtn').onclick = pick;
+
+  $('clearBtn').onclick = function(){
+    if(spinning) return;
+    if(!list.length){ toast('列表已经是空的'); return; }
+    if(confirm('确定清空全部菜品？统计记录会保留。')){
+      list = [];
+      editingIndex = -1;
+      save(KEY, list);
+      render();
+      renderStats();
+      toast('已清空');
+    }
+  };
+
+  $('resetStatBtn').onclick = function(){
+    if(spinning) return;
+    if(confirm('确定重置所有抽选统计？此操作不可撤销。')){
+      stats = {};
+      recent = [];
+      save(STATS, stats);
+      save(RECENT, recent);
+      renderStats();
+      toast('统计已重置');
+    }
+  };
+
+  $('avoidSeg').addEventListener('click', function(e){
+    if(spinning) return;
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if(!b) return;
+    var n = parseInt(b.dataset.n, 10);
+    if(n === avoidCount) return;
+    avoidCount = n;
+    save(AVOIDKEY, avoidCount);
+    renderAvoid();
+    toast('已设为避开最近 ' + n + ' 次');
+  });
+
+  /* ---------- 启动 ---------- */
+  render();
+  renderHistory();
+  renderStats();
+  renderAvoid();
+})();
+</script>
+</body>
+</html>
