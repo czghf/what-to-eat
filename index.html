@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="今天吃什么">
 <meta name="theme-color" content="#ff6b35">
+<meta name="description" content="解决选择困难症的随机选菜小工具，离线可用，数据保存在本地。">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/png" href="./favicon-64.png">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
@@ -53,6 +54,11 @@ header p{font-size:13px;color:var(--muted);margin-top:6px}
 }
 .draw-btn:active{transform:scale(.97);box-shadow:0 4px 12px rgba(255,107,53,.3)}
 .draw-btn:disabled{opacity:.6}
+.install-btn{
+  display:none;width:100%;margin-top:10px;padding:11px;border:1.5px dashed var(--primary);
+  border-radius:14px;background:transparent;color:var(--primary);font-size:13px;font-weight:600;cursor:pointer;
+}
+.install-btn:active{background:#fff7ed}
 
 .avoid-row{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;font-size:12px;color:var(--muted)}
 .seg{display:inline-flex;background:#fffaf6;border:1px solid var(--border);border-radius:10px;padding:2px}
@@ -89,6 +95,7 @@ header p{font-size:13px;color:var(--muted);margin-top:6px}
 .stat-fill{height:100%;background:linear-gradient(90deg,var(--primary),#ff9a5b);border-radius:4px;transition:width .4s ease}
 .toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%) translateY(20px);background:rgba(43,39,36,.92);color:#fff;padding:11px 20px;border-radius:24px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:99;white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 /* 抽选动画期间禁用交互 */
 body.busy .item button,
@@ -97,6 +104,11 @@ body.busy .clear-btn,
 body.busy .add-row button,
 body.busy .add-row input,
 body.busy .seg button{pointer-events:none}
+
+/* 尊重系统「减少动态效果」设置 */
+@media (prefers-reduced-motion: reduce){
+  *{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+}
 </style>
 </head>
 <body>
@@ -111,6 +123,7 @@ body.busy .seg button{pointer-events:none}
     <div class="result-sub" id="resultSub">自动避开最近 3 次抽到的菜</div>
   </div>
   <button class="draw-btn" id="drawBtn">🎲 抽一下</button>
+  <button class="install-btn" id="installBtn">📲 安装到桌面 / 主屏幕</button>
 
   <div class="avoid-row">
     <span>避开最近</span>
@@ -140,33 +153,63 @@ body.busy .seg button{pointer-events:none}
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<span class="sr-only" id="a11yLive" aria-live="polite" aria-atomic="true"></span>
 
 <script>
 (function(){
   'use strict';
   var KEY='whatToEat.menu.v1', HIST='whatToEat.history.v1',
-      STATS='whatToEat.stats.v1', RECENT='whatToEat.recent.v1',
-      AVOIDKEY='whatToEat.avoid.v1';
+      STATS='whatToEat.stats.v1', AVOIDKEY='whatToEat.avoid.v1',
+      SCHEMA='whatToEat.schema.v1';
   var defaults=['黄焖鸡米饭','麻辣烫','螺蛳粉','猪脚饭','兰州拉面','汉堡','火锅','饺子','烧烤','炸鸡'];
 
-  var list = load(KEY, defaults.slice());
-  var history = load(HIST, []);
-  var stats = load(STATS, {});
-  var recent = load(RECENT, []);
-  var avoidCount = load(AVOIDKEY, 3);
-  if(avoidCount !== 2 && avoidCount !== 3) avoidCount = 3;
+  /* ---------- 存储：类型校验 + 版本迁移 ---------- */
+  function isStrArray(v){
+    return Array.isArray(v) && v.every(function(x){ return typeof x === 'string'; });
+  }
+  function isStatMap(v){
+    if(!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    for(var k in v){
+      if(!Object.prototype.hasOwnProperty.call(v,k)) continue;
+      var n = v[k];
+      if(typeof n !== 'number' || !isFinite(n) || n < 0) return false;
+    }
+    return true;
+  }
+  function load(k, def, validate){
+    try{
+      var raw = localStorage.getItem(k);
+      if(raw === null) return def;
+      var v = JSON.parse(raw);
+      if(validate && !validate(v)){ save(k, def); return def; }
+      return v;
+    }catch(e){ return def; }
+  }
+  function save(k, v){
+    try{ localStorage.setItem(k, JSON.stringify(v)); }
+    catch(e){ toast('保存失败：浏览器可能禁用了本地存储'); }
+  }
+
+  var list = load(KEY, defaults.slice(), isStrArray);
+  var history = load(HIST, [], isStrArray);
+  var stats = load(STATS, {}, isStatMap);
+  var avoidCount = load(AVOIDKEY, 3, function(v){ return v === 2 || v === 3; });
+
+  /* 老版本没有 schema 标记：规范化数据、移除已废弃的 recent 键 */
+  if(load(SCHEMA, 0, function(v){ return typeof v === 'number'; }) < 1){
+    list = list.filter(function(x){ return typeof x === 'string' && x.trim(); });
+    history = history.filter(function(x){ return typeof x === 'string'; });
+    save(KEY, list);
+    save(HIST, history);
+    try{ localStorage.removeItem('whatToEat.recent.v1'); }catch(e){}
+    save(SCHEMA, 1);
+  }
 
   var spinning = false;
   var editingIndex = -1;
   var editingDone = false;
+  var prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  function load(k, def){
-    try{ var v = localStorage.getItem(k); return v ? JSON.parse(v) : def; }
-    catch(e){ return def; }
-  }
-  function save(k, v){
-    try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){}
-  }
   function $(id){ return document.getElementById(id); }
   function toast(msg){
     var t = $('toast');
@@ -192,7 +235,6 @@ body.busy .seg button{pointer-events:none}
 
     list.forEach(function(name, i){
       if(i === editingIndex){
-        /* 编辑行：输入框 + 保存 + 取消 */
         var row = document.createElement('div');
         row.className = 'item editing';
 
@@ -200,6 +242,7 @@ body.busy .seg button{pointer-events:none}
         inp.type = 'text';
         inp.value = name;
         inp.maxLength = 30;
+        inp.setAttribute('aria-label', '编辑菜品名称');
         inp.addEventListener('keydown', function(e){
           if(e.key === 'Enter'){ e.preventDefault(); commitEdit(i, inp.value); }
           else if(e.key === 'Escape'){ cancelEdit(); }
@@ -217,7 +260,6 @@ body.busy .seg button{pointer-events:none}
 
         var cancelBtn = document.createElement('button');
         cancelBtn.textContent = '取消';
-        /* 不阻止 touchstart 的默认行为，否则会连带吞掉 click（手机上取消按钮失效） */
         cancelBtn.addEventListener('click', function(e){ e.preventDefault(); cancelEdit(); });
 
         row.appendChild(inp);
@@ -234,10 +276,12 @@ body.busy .seg button{pointer-events:none}
         nm.textContent = name;
         var ed = document.createElement('button');
         ed.textContent = '编辑';
+        ed.setAttribute('aria-label', '编辑 ' + name);
         ed.addEventListener('click', function(){ startEdit(i); });
         var dl = document.createElement('button');
         dl.className = 'del';
         dl.textContent = '删除';
+        dl.setAttribute('aria-label', '删除 ' + name);
         dl.addEventListener('click', function(){ remove(i); });
         row.appendChild(dot);
         row.appendChild(nm);
@@ -247,7 +291,6 @@ body.busy .seg button{pointer-events:none}
       }
     });
 
-    /* 编辑行自动聚焦 */
     if(editingIndex >= 0){
       var inpEl = l.querySelector('.item.editing input');
       if(inpEl){
@@ -268,7 +311,7 @@ body.busy .seg button{pointer-events:none}
   function renderStats(){
     var total = 0, max = 0;
     for(var k in stats){
-      if(stats.hasOwnProperty(k)){
+      if(Object.prototype.hasOwnProperty.call(stats,k)){
         total += stats[k];
         if(stats[k] > max) max = stats[k];
       }
@@ -320,7 +363,9 @@ body.busy .seg button{pointer-events:none}
   function renderAvoid(){
     var seg = $('avoidSeg');
     Array.prototype.forEach.call(seg.children, function(b){
-      b.classList.toggle('active', parseInt(b.dataset.n, 10) === avoidCount);
+      var active = parseInt(b.dataset.n, 10) === avoidCount;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     $('resultSub').textContent = '自动避开最近 ' + avoidCount + ' 次抽到的菜';
   }
@@ -378,17 +423,13 @@ body.busy .seg button{pointer-events:none}
     }
 
     list[i] = v;
-
     if(stats[old] !== undefined){
       stats[v] = (stats[v] || 0) + stats[old];
       delete stats[old];
       save(STATS, stats);
     }
-    recent = recent.map(function(x){ return x === old ? v : x; });
-    save(RECENT, recent);
     history = history.map(function(x){ return x === old ? v : x; });
     save(HIST, history);
-
     editingIndex = -1;
     save(KEY, list);
     render();
@@ -425,63 +466,63 @@ body.busy .seg button{pointer-events:none}
 
     /* 先算出最终结果，滚动只是表演 */
     var avoidN = Math.min(avoidCount, Math.max(0, list.length - 1));
-    var avoid = recent.slice(0, avoidN);
+    var avoid = history.slice(0, avoidN);
     var pool = list.filter(function(x){ return avoid.indexOf(x) === -1; });
     if(!pool.length) pool = list.slice();
     var final = pool[Math.floor(Math.random() * pool.length)];
 
-    var duration = 1100 + Math.floor(Math.random() * 200);
-    var start = performance.now();
-    var lastShown = '';
+    function finish(){
+      res.textContent = final;
+      res.classList.remove('rolling');
+      res.classList.add('pop');
 
-    function step(){
-      var t = Math.min((performance.now() - start) / duration, 1);
+      history.unshift(final);
+      history = history.slice(0, 5);
+      save(HIST, history);
 
-      if(t >= 1){
-        res.textContent = final;
-        res.classList.remove('rolling');
-        res.classList.add('pop');
+      stats[final] = (stats[final] || 0) + 1;
+      save(STATS, stats);
 
-        recent.unshift(final);
-        recent = recent.slice(0, 3);
-        save(RECENT, recent);
+      renderHistory();
+      renderStats();
+      $('a11yLive').textContent = '抽到了：' + final;
 
-        history.unshift(final);
-        history = history.slice(0, 5);
-        save(HIST, history);
+      spinning = false;
+      btn.disabled = false;
+      document.body.classList.remove('busy');
 
-        stats[final] = (stats[final] || 0) + 1;
-        save(STATS, stats);
-
-        renderHistory();
-        renderStats();
-
-        spinning = false;
-        btn.disabled = false;
-        document.body.classList.remove('busy');
-
-        if(navigator.vibrate){
-          try{ navigator.vibrate([12, 40, 12]); }catch(e){}
-        }
-        return;
+      if(navigator.vibrate){
+        try{ navigator.vibrate([12, 40, 12]); }catch(e){}
       }
-
-      var p = list[Math.floor(Math.random() * list.length)];
-      if(list.length > 1){
-        var guard = 0;
-        while(p === lastShown && guard++ < 8){
-          p = list[Math.floor(Math.random() * list.length)];
-        }
-      }
-      lastShown = p;
-      res.textContent = p;
-
-      /* 间隔逐渐拉长：约 50ms → 270ms，形成减速收尾 */
-      var interval = 50 + 220 * Math.pow(t, 2.8);
-      setTimeout(step, interval);
     }
 
-    step();
+    /* 尊重减少动态效果：直接出结果 */
+    if(prefersReduced){ finish(); return; }
+
+    var duration = 1100 + Math.floor(Math.random() * 200);
+    var start = performance.now();
+    var nextSwitch = 0;
+    var lastShown = '';
+
+    function frame(now){
+      var t = Math.min((now - start) / duration, 1);
+      if(t >= 1){ finish(); return; }
+      if(now >= nextSwitch){
+        var p = list[Math.floor(Math.random() * list.length)];
+        if(list.length > 1){
+          var guard = 0;
+          while(p === lastShown && guard++ < 8){
+            p = list[Math.floor(Math.random() * list.length)];
+          }
+        }
+        lastShown = p;
+        res.textContent = p;
+        /* 间隔逐渐拉长：约 50ms → 270ms，形成减速收尾 */
+        nextSwitch = now + (50 + 220 * Math.pow(t, 2.8));
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -490,6 +531,15 @@ body.busy .seg button{pointer-events:none}
     if(e.key === 'Enter') add();
   });
   $('drawBtn').onclick = pick;
+
+  /* 空格快捷抽选：焦点不在输入/按钮上时才触发 */
+  document.addEventListener('keydown', function(e){
+    if(e.key !== ' ' && e.key !== 'Spacebar') return;
+    var t = e.target;
+    if(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable)) return;
+    e.preventDefault();
+    pick();
+  });
 
   $('clearBtn').onclick = function(){
     if(spinning) return;
@@ -508,10 +558,11 @@ body.busy .seg button{pointer-events:none}
     if(spinning) return;
     if(confirm('确定重置所有抽选统计？此操作不可撤销。')){
       stats = {};
-      recent = [];
+      history = [];
       save(STATS, stats);
-      save(RECENT, recent);
+      save(HIST, history);
       renderStats();
+      renderHistory();
       toast('统计已重置');
     }
   };
@@ -527,6 +578,45 @@ body.busy .seg button{pointer-events:none}
     renderAvoid();
     toast('已设为避开最近 ' + n + ' 次');
   });
+
+  /* ---------- PWA：注册 Service Worker + 安装提示 ---------- */
+  if('serviceWorker' in navigator){
+    window.addEventListener('load', function(){
+      navigator.serviceWorker.register('./sw.js').catch(function(){});
+    });
+  }
+
+  var installBtn = $('installBtn');
+  var deferredPrompt = null;
+  function isStandalone(){
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  if(!isStandalone()){
+    window.addEventListener('beforeinstallprompt', function(e){
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.style.display = 'block';
+    });
+    window.addEventListener('appinstalled', function(){
+      deferredPrompt = null;
+      installBtn.style.display = 'none';
+    });
+    installBtn.addEventListener('click', function(){
+      if(deferredPrompt){
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(function(){
+          deferredPrompt = null;
+          installBtn.style.display = 'none';
+        });
+      }else{
+        toast('点击浏览器菜单 → 添加到主屏幕');
+      }
+    });
+    /* iOS Safari 不触发 beforeinstallprompt，直接显示引导按钮 */
+    if(/iphone|ipad|ipod/i.test(navigator.userAgent)){
+      installBtn.style.display = 'block';
+    }
+  }
 
   /* ---------- 启动 ---------- */
   render();
