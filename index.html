@@ -4,9 +4,25 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="default" id="statusBarStyle">
 <meta name="apple-mobile-web-app-title" content="今天吃什么">
 <meta name="theme-color" content="#ff6b35" id="themeColor">
+<script>
+/* 首屏即确定主题与主题色：浏览器据此绘制地址栏/状态栏，避免白闪 */
+(function(){
+  try{
+    var raw = localStorage.getItem('whatToEat.theme.v1');
+    var mode = raw ? JSON.parse(raw) : 'auto';
+    if(mode !== 'auto' && mode !== 'light' && mode !== 'dark') mode = 'auto';
+    var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    var tc = document.getElementById('themeColor');
+    if(tc) tc.setAttribute('content', dark ? '#1b1714' : '#ff6b35');
+    var sb = document.getElementById('statusBarStyle');
+    if(sb) sb.setAttribute('content', dark ? 'black-translucent' : 'default');
+  }catch(e){}
+})();
+</script>
 <meta name="description" content="解决选择困难症的随机选菜小工具，离线可用，数据保存在本地。">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/png" href="./favicon-64.png">
@@ -117,6 +133,11 @@ header p{font-size:13px;color:var(--muted);margin-top:6px}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
+.data-tip{font-size:12px;color:var(--muted);line-height:1.6;margin-top:10px}
+.data-actions{display:flex;gap:10px;margin-top:14px}
+.data-btn{flex:1;padding:12px 8px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-size:14px;font-weight:600;cursor:pointer;font-family:inherit}
+.data-btn:active{background:var(--track)}
+
 /* 抽选动画期间禁用交互 */
 body.busy .item button,
 body.busy .item input,
@@ -173,6 +194,16 @@ body.busy .seg button{pointer-events:none}
     <h2>📊 抽选统计 <span class="count" id="statTotal"></span></h2>
     <div id="statList"></div>
     <button class="clear-btn" id="resetStatBtn">重置统计</button>
+  </div>
+
+  <div class="panel">
+    <h2>💾 数据备份</h2>
+    <p class="data-tip">菜品、统计和设置只保存在本机浏览器。导出可保存到文件，换设备或清除缓存后用备份恢复。</p>
+    <div class="data-actions">
+      <button class="data-btn" id="exportBtn">导出备份</button>
+      <button class="data-btn" id="importBtn">导入备份</button>
+    </div>
+    <input type="file" id="importFile" accept="application/json,.json" class="sr-only">
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -620,6 +651,69 @@ body.busy .seg button{pointer-events:none}
       toast('统计已重置');
     }
   };
+
+  /* ---------- 导出 / 导入备份 ---------- */
+  function exportData(){
+    if(spinning) return;
+    var payload = {
+      app:'what-to-eat', version:1,
+      exportedAt:new Date().toISOString(),
+      menu:list, history:history, stats:stats,
+      avoidCount:avoidCount, theme:themeMode
+    };
+    try{
+      var blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'what-to-eat-backup-' + new Date().toISOString().slice(0,10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+      toast('备份已导出');
+    }catch(e){ toast('导出失败：' + e.message); }
+  }
+  function importData(file){
+    if(spinning) return;
+    var reader = new FileReader();
+    reader.onload = function(){
+      var d;
+      try{ d = JSON.parse(reader.result); }
+      catch(e){ toast('文件格式错误，导入失败'); return; }
+      if(!d || typeof d !== 'object' || !isStrArray(d.menu)){
+        toast('不是有效的备份文件'); return;
+      }
+      var h = isStrArray(d.history) ? d.history : [];
+      var st = isStatMap(d.stats) ? d.stats : {};
+      var av = (d.avoidCount === 2 || d.avoidCount === 3) ? d.avoidCount : 3;
+      var th = (d.theme === 'auto' || d.theme === 'light' || d.theme === 'dark') ? d.theme : 'auto';
+      if(!confirm('导入将覆盖当前菜品、统计与设置，确定继续？')) return;
+      list = d.menu;
+      history = h;
+      stats = st;
+      avoidCount = av;
+      themeMode = th;
+      editingIndex = -1;
+      save(KEY, list); save(HIST, history); save(STATS, stats);
+      save(AVOIDKEY, avoidCount); save(THEMEKEY, themeMode);
+      applyTheme(); render(); renderHistory(); renderStats(); renderAvoid();
+      toast('已导入 ' + list.length + ' 道菜');
+    };
+    reader.onerror = function(){ toast('读取文件失败'); };
+    reader.readAsText(file);
+  }
+  $('exportBtn').onclick = exportData;
+  $('importBtn').onclick = function(){
+    if(spinning) return;
+    var f = $('importFile');
+    f.value = '';
+    f.click();
+  };
+  $('importFile').addEventListener('change', function(e){
+    var f = e.target.files && e.target.files[0];
+    if(f) importData(f);
+  });
 
   $('avoidSeg').addEventListener('click', function(e){
     if(spinning) return;
