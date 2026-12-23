@@ -5,7 +5,7 @@
  *  - 静态资源：缓存优先，后台静默更新（stale-while-revalidate）
  */
 
-var CACHE = 'what-to-eat-v1';
+var CACHE = 'what-to-eat-v2';
 var PRECACHE = [
   './',
   './index.html',

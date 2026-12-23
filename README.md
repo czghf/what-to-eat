@@ -6,7 +6,7 @@
 
 - 🎲 **随机抽选**：滚动动画 + 减速收尾，约 1.2 秒出结果，带手机震动反馈；空格键也能抽
 - ✏️ **自定义菜品**：自己添加、编辑、删除菜品名称
-- 🚫 **防连续重复**：可切换"避开最近 2 次 / 3 次"抽到的菜，保证不会连续抽到同一道
+- 🚫 **防连续重复**：可切换"不避开（完全随机）/ 避开最近 2 次 / 避开最近 3 次"；菜品较少时会自动缩小避开范围，避免变成固定轮转
 - 📊 **抽选统计**：每道菜被抽中的次数和占比，按次数排序，可重置
 - 💾 **本地保存**：菜品、统计、设置都存在浏览器 localStorage，刷新不丢失；读取时有类型校验与版本迁移
 - 📱 **PWA**：可"添加到主屏幕"当 App 用，Service Worker 缓存核心资源，**离线也能打开**
@@ -29,13 +29,11 @@ python3 -m http.server 8000
 
 ### 在线使用（GitHub Pages）
 
-本仓库已配置 **GitHub Actions** 自动部署。把代码推送到 `main` 分支后：
+本仓库使用 **GitHub Pages 分支部署**（来源为 `main` 分支根目录，无 GitHub Actions 工作流）。把代码推送到 `main` 后，Pages 会自动重新构建并发布：
 
-1. 打开本仓库 → **Settings** → **Pages** → Build and deployment
-2. Source 选择 **GitHub Actions**
-3. 推送到 `main` 后工作流会自动部署，在 Actions 页可查看进度
-4. 访问 `https://<你的用户名>.github.io/<仓库名>/`
-5. 页面上的"📲 安装到桌面 / 主屏幕"按钮可引导安装（iOS 需点分享菜单手动添加）
+1. 访问 `https://<你的用户名>.github.io/<仓库名>/`
+2. 若已安装到主屏幕，刷新即可拿到新版本（Service Worker 会在导航时拉取最新页面）
+3. 页面上的"📲 安装到桌面 / 主屏幕"按钮可引导安装（iOS 需点分享菜单手动添加）
 
 ## 说明
 
@@ -51,7 +49,6 @@ python3 -m http.server 8000
 | `sw.js` | Service Worker，负责离线缓存与资源更新 |
 | `manifest.json` | PWA 安装元数据 |
 | `*.png` | 图标 |
-| `.github/workflows/deploy.yml` | 自动部署到 GitHub Pages |
 | `LICENSE` | MIT 许可证 |
 
 ## 许可证
