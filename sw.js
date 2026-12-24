@@ -1,11 +1,12 @@
 /* 今天吃什么 · Service Worker
  * 策略：
  *  - 预缓存核心静态资源，安装后即可离线打开
- *  - 导航请求：网络优先，失败回退缓存（既保证更新又能离线）
+ *  - 导航请求：网络优先，失败回退缓存；只缓存成功响应（404 不污染首页）
  *  - 静态资源：缓存优先，后台静默更新（stale-while-revalidate）
  */
 
-var CACHE = 'what-to-eat-v2';
+/* 版本号变更会清理旧缓存：v3 用来清掉早期可能被 404 页面污染的 index.html */
+var CACHE = 'what-to-eat-v3';
 var PRECACHE = [
   './',
   './index.html',
@@ -52,10 +53,14 @@ self.addEventListener('fetch', function(e){
   if(req.mode === 'navigate'){
     e.respondWith(
       fetch(req).then(function(resp){
-        var copy = resp.clone();
-        caches.open(CACHE).then(function(cache){
-          cache.put('./index.html', copy);
-        });
+        /* 只有成功响应才能当首页缓存：否则访问一次 404，
+           离线时打开应用就会显示那个 404 页面 */
+        if(resp && resp.ok){
+          var copy = resp.clone();
+          e.waitUntil(caches.open(CACHE).then(function(cache){
+            return cache.put('./index.html', copy);
+          }));
+        }
         return resp;
       }).catch(function(){
         return caches.match('./index.html').then(function(r){
@@ -72,9 +77,10 @@ self.addEventListener('fetch', function(e){
       var network = fetch(req).then(function(resp){
         if(resp && resp.status === 200){
           var copy = resp.clone();
-          caches.open(CACHE).then(function(cache){
-            cache.put(req, copy);
-          });
+          /* 后台写缓存交给 waitUntil，避免 SW 被提前终止导致更新丢失 */
+          e.waitUntil(caches.open(CACHE).then(function(cache){
+            return cache.put(req, copy);
+          }));
         }
         return resp;
       }).catch(function(){

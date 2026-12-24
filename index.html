@@ -30,6 +30,7 @@
 <title>今天吃什么</title>
 <style>
 :root{
+  color-scheme:light;
   --bg1:#fff7ed;--bg2:#ffe4d3;
   --primary:#ff6b35;--primary-dark:#e8541f;
   --card:#ffffff;--surface:#fffaf6;--text:#2b2724;--muted:#7a7069;
@@ -41,6 +42,7 @@
   --btn-shadow-active:0 4px 12px rgba(255,107,53,.3);
 }
 :root[data-theme="dark"]{
+  color-scheme:dark;
   --bg1:#1b1714;--bg2:#2a201a;
   --primary:#ff8a52;--primary-dark:#f2681f;
   --card:#2a2420;--surface:#332d28;--text:#f4ede6;--muted:#a69a90;
@@ -187,7 +189,7 @@ body.busy .data-btn{pointer-events:none}
   <div class="panel">
     <h2>我的菜品 <span class="count" id="count"></span></h2>
     <div class="add-row">
-      <input id="input" type="text" placeholder="输入菜品名称，如：螺蛳粉" maxlength="30">
+      <input id="input" type="text" placeholder="输入菜品名称，如：螺蛳粉" maxlength="30" aria-label="菜品名称">
       <button id="addBtn">添加</button>
     </div>
     <div class="list" id="list"></div>
@@ -211,7 +213,7 @@ body.busy .data-btn{pointer-events:none}
     <input type="file" id="importFile" accept="application/json,.json" class="sr-only">
   </div>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <span class="sr-only" id="a11yLive" aria-live="polite" aria-atomic="true"></span>
 
 <script>
@@ -235,6 +237,20 @@ body.busy .data-btn{pointer-events:none}
     }
     return true;
   }
+  /* 计数表用无原型对象承载：菜名叫 constructor / toString / __proto__ 时，
+     读到的只会是自己的键，不会命中 Object.prototype 上的继承属性 */
+  function makeStats(v){
+    var out = Object.create(null);
+    if(!v || typeof v !== 'object') return out;
+    Object.keys(v).forEach(function(k){ out[k] = v[k]; });
+    return out;
+  }
+  /* 菜品名规范化：去空白、截断、去重；导入与添加共用同一套规则 */
+  function normalizeName(s){
+    s = (typeof s === 'string' ? s : '').trim();
+    if(s.length > 30) s = s.slice(0, 30);
+    return s;
+  }
   function load(k, def, validate){
     try{
       var raw = localStorage.getItem(k);
@@ -249,9 +265,9 @@ body.busy .data-btn{pointer-events:none}
     catch(e){ toast('保存失败：浏览器可能禁用了本地存储'); }
   }
 
-  var list = load(KEY, defaults.slice(), isStrArray);
+  var list = load(KEY, defaults.slice(), isStrArray).map(normalizeName).filter(Boolean);
   var history = load(HIST, [], isStrArray);
-  var stats = load(STATS, {}, isStatMap);
+  var stats = makeStats(load(STATS, {}, isStatMap));
   var avoidCount = load(AVOIDKEY, 3, function(v){ return v === 0 || v === 2 || v === 3; });
 
   /* 老版本没有 schema 标记：规范化数据、移除已废弃的 recent 键 */
@@ -266,7 +282,30 @@ body.busy .data-btn{pointer-events:none}
 
   var spinning = false;
   var editingIndex = -1;
-  var editingDone = false;
+  var editingDone = true;
+  /* 失焦延时提交的计时器与其所属会话号：列表一旦变动就作废旧会话，
+     让挂起的回调自己失效，避免旧下标写坏数据 */
+  var editTimer = null;
+  var editSession = 0;
+  function dropPendingEdit(){
+    if(editTimer){ clearTimeout(editTimer); editTimer = null; }
+    editSession++;
+  }
+  function endEditSession(){
+    dropPendingEdit();
+    editingDone = true;
+    editingIndex = -1;
+  }
+  /* 结果卡显示的菜可能已被改名或删除：同步掉过期文字 */
+  function syncResult(){
+    if(spinning) return;
+    var r = $('result');
+    var t = r.textContent;
+    if(t && t !== '准备就绪' && list.indexOf(t) === -1){
+      r.classList.remove('pop');
+      r.textContent = '准备就绪';
+    }
+  }
   function prefersReduced(){
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
@@ -327,13 +366,23 @@ body.busy .data-btn{pointer-events:none}
         inp.maxLength = 30;
         inp.setAttribute('aria-label', '编辑菜品名称');
         inp.addEventListener('keydown', function(e){
+          if(e.isComposing || e.keyCode === 229) return; /* 中文输入法组词中，回车不提交 */
           if(e.key === 'Enter'){ e.preventDefault(); commitEdit(i, inp.value); }
           else if(e.key === 'Escape'){ cancelEdit(); }
         });
         /* 失焦延时提交：给按钮的 click 一个先执行的机会，避免触屏上失焦与点击打架 */
         inp.addEventListener('blur', function(){
           var val = inp.value;
-          setTimeout(function(){ if(!editingDone) commitEdit(i, val); }, 120);
+          var session = editSession, idx = i, before = list[i];
+          if(editTimer){ clearTimeout(editTimer); editTimer = null; }
+          editTimer = setTimeout(function(){
+            editTimer = null;
+            /* 下标可能已因删除/清空/导入而失效：逐项核对，对不上就放弃这次提交 */
+            if(session !== editSession) return;
+            if(editingIndex !== idx || list[idx] !== before) return;
+            if(editingDone) return;
+            commitEdit(idx, val);
+          }, 120);
         });
 
         var saveBtn = document.createElement('button');
@@ -457,41 +506,58 @@ body.busy .data-btn{pointer-events:none}
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
+    var n = effectiveAvoid();
     $('resultSub').textContent = avoidCount === 0
       ? '完全随机，每道菜概率相同'
-      : '自动避开最近 ' + avoidCount + ' 次抽到的菜';
+      : (n < avoidCount
+          ? '避开最近 ' + n + ' 次（菜品少，已自动缩小范围）'
+          : '自动避开最近 ' + n + ' 次抽到的菜');
+  }
+
+  /* 实际生效的避开次数：菜品太少时自动缩小，保证池子里至少留 2 道 */
+  function effectiveAvoid(){
+    var maxAvoid = list.length > 1 ? Math.max(0, list.length - 2) : 0;
+    return Math.min(avoidCount, maxAvoid);
   }
 
   /* ---------- 增删改 ---------- */
   function add(){
     if(spinning) return;
     var inp = $('input');
-    var v = inp.value.trim();
+    var v = normalizeName(inp.value);
     if(!v){ toast('请输入菜品名称'); return; }
     if(list.indexOf(v) > -1){ toast('这道菜已经在列表里了'); return; }
+    if(list.length >= 500){ toast('菜品最多 500 道'); return; }
     list.push(v);
     save(KEY, list);
     inp.value = '';
     render();
+    renderAvoid();
     toast('已添加：' + v);
   }
 
   function startEdit(i){
     if(spinning) return;
+    dropPendingEdit();
     editingIndex = i;
     editingDone = false;
     render();
   }
 
   function cancelEdit(){
-    editingDone = true;
-    editingIndex = -1;
+    endEditSession();
     render();
   }
 
   function commitEdit(i, val){
+    dropPendingEdit();
     if(editingDone) return;
     editingDone = true;
+    if(typeof i !== 'number' || i < 0 || i >= list.length){
+      editingIndex = -1;
+      render();
+      return;
+    }
 
     var v = (val || '').trim();
     var old = list[i];
@@ -527,11 +593,13 @@ body.busy .data-btn{pointer-events:none}
     render();
     renderStats();
     renderHistory();
+    syncResult();
     toast('已修改');
   }
 
   function remove(i){
     if(spinning) return;
+    dropPendingEdit();
     var name = list[i];
     list.splice(i, 1);
     if(editingIndex === i) editingIndex = -1;
@@ -539,6 +607,8 @@ body.busy .data-btn{pointer-events:none}
     save(KEY, list);
     render();
     renderStats();
+    renderAvoid();
+    syncResult();
     toast('已删除：' + name + '（统计记录保留）');
   }
 
@@ -557,8 +627,7 @@ body.busy .data-btn{pointer-events:none}
     res.classList.add('rolling');
 
     /* 候选池：避开最近若干次；菜品少时自动缩小避开范围，保证至少 2 道可选，避免固定轮转 */
-    var maxAvoid = list.length > 1 ? Math.max(0, list.length - 2) : 0;
-    var avoidN = Math.min(avoidCount, maxAvoid);
+    var avoidN = effectiveAvoid();
     var avoid = history.slice(0, avoidN);
     var pool = list.filter(function(x){ return avoid.indexOf(x) === -1; });
     if(!pool.length) pool = list.slice();
@@ -580,7 +649,10 @@ body.busy .data-btn{pointer-events:none}
 
       renderHistory();
       renderStats();
-      $('a11yLive').textContent = '抽到了：' + final;
+      /* 先清空再延时写入：连续抽到同一道菜时读屏也会再次播报 */
+      var live = $('a11yLive');
+      live.textContent = '';
+      setTimeout(function(){ live.textContent = '抽到了：' + final; }, 60);
 
       spinning = false;
       btn.disabled = false;
@@ -633,6 +705,7 @@ body.busy .data-btn{pointer-events:none}
 
   $('addBtn').onclick = add;
   $('input').addEventListener('keydown', function(e){
+    if(e.isComposing || e.keyCode === 229) return; /* 中文输入法组词中，回车不提交 */
     if(e.key === 'Enter') add();
   });
   $('drawBtn').onclick = pick;
@@ -640,6 +713,7 @@ body.busy .data-btn{pointer-events:none}
   /* 空格快捷抽选：焦点不在输入/按钮上时才触发 */
   document.addEventListener('keydown', function(e){
     if(e.key !== ' ' && e.key !== 'Spacebar') return;
+    if(e.repeat) return; /* 按住空格不连续抽选 */
     var t = e.target;
     if(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable)) return;
     e.preventDefault();
@@ -651,10 +725,12 @@ body.busy .data-btn{pointer-events:none}
     if(!list.length){ toast('列表已经是空的'); return; }
     if(confirm('确定清空全部菜品？统计记录会保留。')){
       list = [];
-      editingIndex = -1;
+      endEditSession();
       save(KEY, list);
       render();
       renderStats();
+      renderAvoid();
+      syncResult();
       toast('已清空');
     }
   };
@@ -662,7 +738,7 @@ body.busy .data-btn{pointer-events:none}
   $('resetStatBtn').onclick = function(){
     if(spinning) return;
     if(confirm('确定重置所有抽选统计？此操作不可撤销。')){
-      stats = {};
+      stats = makeStats();
       history = [];
       save(STATS, stats);
       save(HIST, history);
@@ -704,20 +780,50 @@ body.busy .data-btn{pointer-events:none}
       if(!d || typeof d !== 'object' || !isStrArray(d.menu)){
         toast('不是有效的备份文件'); return;
       }
-      var h = isStrArray(d.history) ? d.history : [];
-      var st = isStatMap(d.stats) ? d.stats : {};
+      if(d.app !== undefined && d.app !== 'what-to-eat'){
+        toast('这不是本应用的备份文件'); return;
+      }
+      /* 逐项清洗：去空白、截断到 30 字、去重、上限 500 道，避免坏文件把页面拖垮 */
+      var seen = Object.create(null), menu = [];
+      for(var mi = 0; mi < d.menu.length && menu.length < 500; mi++){
+        var nm = normalizeName(d.menu[mi]);
+        if(!nm || seen[nm]) continue;
+        seen[nm] = 1;
+        menu.push(nm);
+      }
+      /* 历史只保留当前菜品里的名字，最多 5 条 */
+      var h = [];
+      if(isStrArray(d.history)){
+        for(var hi = 0; hi < d.history.length && h.length < 5; hi++){
+          var hn = d.history[hi];
+          if(typeof hn === 'string' && menu.indexOf(hn) !== -1 && h.indexOf(hn) === -1) h.push(hn);
+        }
+      }
+      /* 统计逐键筛选：只收有限非负数，单个坏值不再连累整份统计；
+         键数与数值都设上限 */
+      var st = makeStats();
+      if(d.stats && typeof d.stats === 'object' && !Array.isArray(d.stats)){
+        var sk = Object.keys(d.stats);
+        for(var si = 0; si < sk.length && si < 1000; si++){
+          var sv = d.stats[sk[si]];
+          if(typeof sv === 'number' && isFinite(sv) && sv >= 0) st[sk[si]] = Math.min(Math.round(sv), 1e9);
+        }
+      }
       var av = (d.avoidCount === 0 || d.avoidCount === 2 || d.avoidCount === 3) ? d.avoidCount : 3;
       var th = (d.theme === 'auto' || d.theme === 'light' || d.theme === 'dark') ? d.theme : 'auto';
-      if(!confirm('导入将覆盖当前菜品、统计与设置，确定继续？')) return;
-      list = d.menu;
+      var msg = '导入将覆盖当前菜品、统计与设置，确定继续？';
+      if(menu.length !== d.menu.length) msg += '（部分无效条目会被丢弃）';
+      if(!confirm(msg)) return;
+      endEditSession();
+      list = menu;
       history = h;
       stats = st;
       avoidCount = av;
       themeMode = th;
-      editingIndex = -1;
       save(KEY, list); save(HIST, history); save(STATS, stats);
       save(AVOIDKEY, avoidCount); save(THEMEKEY, themeMode);
       applyTheme(); render(); renderHistory(); renderStats(); renderAvoid();
+      syncResult();
       toast('已导入 ' + list.length + ' 道菜');
     };
     reader.onerror = function(){ toast('读取文件失败'); };
@@ -772,16 +878,21 @@ body.busy .data-btn{pointer-events:none}
     installBtn.addEventListener('click', function(){
       if(deferredPrompt){
         deferredPrompt.prompt();
-        deferredPrompt.userChoice.then(function(){
-          deferredPrompt = null;
-          installBtn.style.display = 'none';
+        deferredPrompt.userChoice.then(function(choice){
+          /* 只有真正安装成功才隐藏；用户取消则保留按钮以便再次触发 */
+          if(choice && choice.outcome === 'accepted'){
+            deferredPrompt = null;
+            installBtn.style.display = 'none';
+          }
         });
       }else{
         toast('点击浏览器菜单 → 添加到主屏幕');
       }
     });
-    /* iOS Safari 不触发 beforeinstallprompt，直接显示引导按钮 */
-    if(/iphone|ipad|ipod/i.test(navigator.userAgent)){
+    /* iOS / iPadOS Safari 不触发 beforeinstallprompt，直接显示引导按钮；
+       iPadOS 13+ 桌面模式 UA 伪装成 Mac，用触摸点数识别 */
+    if(/iphone|ipad|ipod/i.test(navigator.userAgent) ||
+       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)){
       installBtn.style.display = 'block';
     }
   }
