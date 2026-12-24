@@ -141,6 +141,9 @@ header p{font-size:13px;color:var(--muted);margin-top:6px}
 .data-btn{flex:1;padding:12px 8px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-size:14px;font-weight:600;cursor:pointer;font-family:inherit}
 .data-btn:active{background:var(--track)}
 
+/* 页脚版本号：每次发版改这一行 */
+.ver{margin-top:24px;text-align:center;font-size:11px;letter-spacing:.6px;color:var(--muted);opacity:.75}
+
 /* 抽选动画期间禁用交互 */
 body.busy .item button,
 body.busy .item input,
@@ -212,6 +215,8 @@ body.busy .data-btn{pointer-events:none}
     </div>
     <input type="file" id="importFile" accept="application/json,.json" class="sr-only">
   </div>
+
+  <footer class="ver" id="ver">v1.1.0 · 2026-12-24</footer>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <span class="sr-only" id="a11yLive" aria-live="polite" aria-atomic="true"></span>
